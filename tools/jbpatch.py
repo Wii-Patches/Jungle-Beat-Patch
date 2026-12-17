@@ -13,6 +13,7 @@ reached through direct branches, so no Gecko code handler is needed:
                       into the KPAD library's pointer routine that rewrites
                       each Wii Remote sample as Wii Remote + Nunchuk (src/).
 """
+
 import json
 import os
 import struct
@@ -22,42 +23,42 @@ from dol import Dol
 from gecko import parse
 from regions import KPAD_READ_PREIMAGE, REGIONS, WPAD_PROBE_PREIMAGE, TEXT_ADDRESS, TEXT_LIMIT
 
-if getattr(sys, 'frozen', False):
-    HERE = os.path.join(sys._MEIPASS, 'tools')
+if getattr(sys, "frozen", False):
+    HERE = os.path.join(sys._MEIPASS, "tools")
 else:
     HERE = os.path.dirname(os.path.abspath(__file__))
-CODES = os.path.join(HERE, '..', 'codes')
-BLOBS = os.path.join(HERE, 'prebuilt', 'blobs.json')
+CODES = os.path.join(HERE, "..", "codes")
+BLOBS = os.path.join(HERE, "prebuilt", "blobs.json")
 
 # Instruction each Gecko hook replaces, in the order they appear in the .ini.
-GECKO_HOOKS = ('nunchuk_check', 'nunchuk_acc', 'nunchuk_stick', 'acc', 'dpd', 'buttons')
+GECKO_HOOKS = ("nunchuk_check", "nunchuk_acc", "nunchuk_stick", "acc", "dpd", "buttons")
 GECKO_PREIMAGES = (0x28000001, 0xD001001C, 0xEC261828, 0x9421FFB0, 0x9421FFC0, 0x90030068)
-GECKO_WRITE_PREIMAGE = 0x3BE00000       # li r31,0  (04 code: skip the "insert a Nunchuk" error)
+GECKO_WRITE_PREIMAGE = 0x3BE00000  # li r31,0  (04 code: skip the "insert a Nunchuk" error)
 NOP = 0x60000000
 
 
 def word(dol, address):
     raw = dol.read(address, 4)
-    return None if raw is None else struct.unpack('>I', raw)[0]
+    return None if raw is None else struct.unpack(">I", raw)[0]
 
 
 def branch(src, dst, link=False):
     off = dst - src
     if off & 3 or not -0x2000000 <= off < 0x2000000:
-        raise ValueError(f'branch 0x{src:08X} -> 0x{dst:08X} is out of range/alignment')
+        raise ValueError(f"branch 0x{src:08X} -> 0x{dst:08X} is out of range/alignment")
     return 0x48000000 | (off & 0x03FFFFFC) | (1 if link else 0)
 
 
 def load_gecko(region):
     writes, hooks = parse(os.path.join(CODES, region.gecko))
     if len(writes) != 1 or len(hooks) != len(GECKO_HOOKS):
-        raise AssertionError(f'{region.gecko}: expected 1 write and {len(GECKO_HOOKS)} C2 codes')
+        raise AssertionError(f"{region.gecko}: expected 1 write and {len(GECKO_HOOKS)} C2 codes")
     return writes[0], dict(zip(GECKO_HOOKS, hooks.items()))
 
 
 def load_blob(region):
-    entry = json.load(open(BLOBS))['regions'][region.disc_id]
-    return [int(w, 16) for w in entry['words']], entry['symbols']
+    entry = json.load(open(BLOBS))["regions"][region.disc_id]
+    return [int(w, 16) for w in entry["words"]], entry["symbols"]
 
 
 def lis_ori(value):
@@ -71,19 +72,25 @@ def detect_region(dol, disc_id=None):
     problems = []
     for region in candidates:
         (waddr, _), hooks = load_gecko(region)
-        checks = [(waddr, GECKO_WRITE_PREIMAGE), (region.kpad_read, KPAD_READ_PREIMAGE),
-               (region.wpad_probe, WPAD_PROBE_PREIMAGE)]
+        checks = [
+            (waddr, GECKO_WRITE_PREIMAGE),
+            (region.kpad_read, KPAD_READ_PREIMAGE),
+            (region.wpad_probe, WPAD_PROBE_PREIMAGE),
+        ]
         checks += [(hooks[n][0], p) for n, p in zip(GECKO_HOOKS, GECKO_PREIMAGES)]
         bad = [(a, word(dol, a), want) for a, want in checks if word(dol, a) != want]
         if not bad:
             return region
         a, got, want = bad[0]
-        problems.append(f'{region}: 0x{a:08X} holds '
-                        + ('nothing' if got is None else f'0x{got:08X}')
-                        + f', expected 0x{want:08X}')
-    raise AssertionError('not a clean retail ' + '/'.join(r.disc_id for r in candidates)
-                         + ' main.dol (other revision, or already patched): '
-                         + '; '.join(problems))
+        problems.append(
+            f"{region}: 0x{a:08X} holds " + ("nothing" if got is None else f"0x{got:08X}") + f", expected 0x{want:08X}"
+        )
+    raise AssertionError(
+        "not a clean retail "
+        + "/".join(r.disc_id for r in candidates)
+        + " main.dol (other revision, or already patched): "
+        + "; ".join(problems)
+    )
 
 
 class Patch:
@@ -100,9 +107,9 @@ class Patch:
 def make_patch(region, classic=True, gamecube=True, base=TEXT_ADDRESS):
     """Build the patch for `region` to be placed at `base`."""
     if not (classic or gamecube):
-        raise ValueError('nothing to do: enable Classic Controller and/or GameCube support')
+        raise ValueError("nothing to do: enable Classic Controller and/or GameCube support")
     (waddr, wvalue), gecko = load_gecko(region)
-    dpd_site = gecko['dpd'][0]
+    dpd_site = gecko["dpd"][0]
     blob = bytearray()
     sites, writes = {}, []
 
@@ -118,35 +125,37 @@ def make_patch(region, classic=True, gamecube=True, base=TEXT_ADDRESS):
             site, body = gecko[name]
             body = list(body)
             if body[-1] != 0:
-                raise AssertionError(f'{name}: C2 body does not end with its branch slot')
+                raise AssertionError(f"{name}: C2 body does not end with its branch slot")
             body[-1] = branch(at + 4 * (len(body) - 1), site + 4)
             gecko_at[name] = (at, body)
             at += 4 * len(body)
         writes.append((waddr, wvalue))
 
     if gamecube:
+
         def idx(name):
             return sym[name] // 4
-        gc_words[idx('poller_orig')] = KPAD_READ_PREIMAGE
-        gc_words[idx('poller_hi')], gc_words[idx('poller_lo')] = lis_ori(region.kpad_read + 4)
-        sites[region.kpad_read] = base + sym['poller_entry']
+
+        gc_words[idx("poller_orig")] = KPAD_READ_PREIMAGE
+        gc_words[idx("poller_hi")], gc_words[idx("poller_lo")] = lis_ori(region.kpad_read + 4)
+        sites[region.kpad_read] = base + sym["poller_entry"]
         if classic:
-            gc_words[idx('feeder_orig')] = NOP
-            target = gecko_at['dpd'][0]
+            gc_words[idx("feeder_orig")] = NOP
+            target = gecko_at["dpd"][0]
         else:
-            gc_words[idx('feeder_orig')] = GECKO_PREIMAGES[GECKO_HOOKS.index('dpd')]
+            gc_words[idx("feeder_orig")] = GECKO_PREIMAGES[GECKO_HOOKS.index("dpd")]
             target = dpd_site + 4
-        gc_words[idx('feeder_hi')], gc_words[idx('feeder_lo')] = lis_ori(target)
-        sites[dpd_site] = base + sym['feeder_entry']
-        gc_words[idx('probe_orig')] = WPAD_PROBE_PREIMAGE
-        gc_words[idx('probe_hi')], gc_words[idx('probe_lo')] = lis_ori(region.wpad_probe + 4)
-        sites[region.wpad_probe] = base + sym['probe_entry']
-        blob.extend(struct.pack('>%dI' % len(gc_words), *gc_words))
+        gc_words[idx("feeder_hi")], gc_words[idx("feeder_lo")] = lis_ori(target)
+        sites[dpd_site] = base + sym["feeder_entry"]
+        gc_words[idx("probe_orig")] = WPAD_PROBE_PREIMAGE
+        gc_words[idx("probe_hi")], gc_words[idx("probe_lo")] = lis_ori(region.wpad_probe + 4)
+        sites[region.wpad_probe] = base + sym["probe_entry"]
+        blob.extend(struct.pack(">%dI" % len(gc_words), *gc_words))
     if classic:
         for name in GECKO_HOOKS:
             at, body = gecko_at[name]
-            blob.extend(struct.pack('>%dI' % len(body), *body))
-            if not (name == 'dpd' and gamecube):
+            blob.extend(struct.pack(">%dI" % len(body), *body))
+            if not (name == "dpd" and gamecube):
                 sites[gecko[name][0]] = at
     return Patch(base, blob, sites, writes)
 
@@ -157,31 +166,30 @@ def inject(src, dst, disc_id=None, classic=True, gamecube=True):
     region = detect_region(dol, disc_id)
     patch = make_patch(region, classic, gamecube)
     if patch.base + len(patch.blob) > TEXT_LIMIT:
-        raise AssertionError(f'injected section ends at 0x{patch.base + len(patch.blob):08X}, past '
-                             f'0x{TEXT_LIMIT:08X} (OS low-memory globals)')
+        raise AssertionError(
+            f"injected section ends at 0x{patch.base + len(patch.blob):08X}, past "
+            f"0x{TEXT_LIMIT:08X} (OS low-memory globals)"
+        )
     section = dol.add_text_section(patch.base, patch.blob)
     for addr, value in patch.writes:
-        dol.write(addr, struct.pack('>I', value))
+        dol.write(addr, struct.pack(">I", value))
     for site, value in patch.site_words().items():
-        dol.write(site, struct.pack('>I', value))
+        dol.write(site, struct.pack(">I", value))
     dol.save(dst)
     return section, patch.sites, len(patch.blob), region
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     import argparse
-    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('src')
-    ap.add_argument('dst')
-    ap.add_argument('--no-classic', action='store_true', help='skip Classic Controller support')
-    ap.add_argument('--no-gamecube', action='store_true',
-                    help='skip GameCube controller / DK Bongos support')
-    ap.add_argument('--region', choices=sorted(REGIONS),
-                    help='refuse a DOL from any other region (default: detect)')
+
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("src")
+    ap.add_argument("dst")
+    ap.add_argument("--no-classic", action="store_true", help="skip Classic Controller support")
+    ap.add_argument("--no-gamecube", action="store_true", help="skip GameCube controller / DK Bongos support")
+    ap.add_argument("--region", choices=sorted(REGIONS), help="refuse a DOL from any other region (default: detect)")
     args = ap.parse_args()
-    section, sites, size, region = inject(args.src, args.dst, args.region,
-                                          not args.no_classic, not args.no_gamecube)
-    print(f'{region}: injected {len(sites)} hooks into text section {section} at '
-          f'0x{TEXT_ADDRESS:08X} ({size} bytes)')
+    section, sites, size, region = inject(args.src, args.dst, args.region, not args.no_classic, not args.no_gamecube)
+    print(f"{region}: injected {len(sites)} hooks into text section {section} at 0x{TEXT_ADDRESS:08X} ({size} bytes)")
     for site, target in sorted(sites.items()):
-        print(f'  0x{site:08X} -> 0x{target:08X}')
+        print(f"  0x{site:08X} -> 0x{target:08X}")
