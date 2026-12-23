@@ -26,6 +26,7 @@ from tkinter import filedialog, messagebox
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from disc_ids import match_disc_id
 import jbpatch
+import preflight
 from regions import REGIONS
 
 try:
@@ -73,6 +74,7 @@ def read_disc_id(fst):
 
 def run_patch(image_path, classic, gamecube, log, done):
     try:
+        preflight.check_type(image_path)
         wit = find_wit()
         if wit is None:
             raise RuntimeError("wit (Wiimms ISO Tool) not found: not bundled with this build and not on PATH")
@@ -81,6 +83,7 @@ def run_patch(image_path, classic, gamecube, log, done):
 
         with tempfile.TemporaryDirectory(prefix="jbpatch_") as tmp:
             fst = os.path.join(tmp, "fst")
+            preflight.check_space(image_path, tmp)
             log("extracting %s..." % os.path.basename(image_path))
             r = subprocess.run(
                 [wit, "extract", image_path, "--dest", fst, "--psel", "data", "--overwrite", "-q"],
@@ -112,6 +115,7 @@ def run_patch(image_path, classic, gamecube, log, done):
             os.replace(patched_dol, dol_path)
             log("  injected %d hooks into DOL text section %d (%d bytes)" % (len(sites), section, size))
 
+            preflight.check_space(image_path, tmp, fst)
             staged = os.path.join(tmp, "patched.img")
             log("rebuilding...")
             r = subprocess.run(
