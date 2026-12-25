@@ -80,6 +80,7 @@ def run_patch(image_path, classic, gamecube, log, done):
         fmt = "--iso" if image_path.lower().endswith(".iso") else "--wbfs"
 
         with tempfile.TemporaryDirectory(prefix="jbpatch_") as tmp:
+            tmp = os.path.realpath(tmp)  # no 8.3 short names for wit
             fst = os.path.join(tmp, "fst")
             log("extracting %s..." % os.path.basename(image_path))
             r = subprocess.run(
@@ -88,7 +89,9 @@ def run_patch(image_path, classic, gamecube, log, done):
                 text=True,
             )
             if r.returncode:
-                raise RuntimeError("extract failed:\n" + (r.stderr or r.stdout))
+                raise RuntimeError(
+                    "extract failed:\n" + ((r.stderr or r.stdout).strip() or "wit exit code %d" % r.returncode)
+                )
 
             disc_id = read_disc_id(fst)
             if not disc_id:
@@ -118,7 +121,9 @@ def run_patch(image_path, classic, gamecube, log, done):
                 [wit, "copy", fst, "--dest", staged, fmt, "--overwrite", "-q"], capture_output=True, text=True
             )
             if r.returncode:
-                raise RuntimeError("rebuild failed:\n" + (r.stderr or r.stdout))
+                raise RuntimeError(
+                    "rebuild failed:\n" + ((r.stderr or r.stdout).strip() or "wit exit code %d" % r.returncode)
+                )
 
             # Only touch the user's file once the rebuild has actually succeeded.
             backup = image_path + ".bak"
